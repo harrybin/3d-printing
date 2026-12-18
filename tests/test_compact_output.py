@@ -40,7 +40,8 @@ class CompactOutputTests(unittest.TestCase):
             path = Path(directory) / "project.3mf"
             with ZipFile(path, "w") as archive:
                 archive.writestr("Metadata/project_settings.config",
-                                 '{"filament_colour":["#202124"],"enable_support":"1"}')
+                                 '{"filament_colour":["#202124"],"enable_support":"1",'
+                                 '"host_type":"moonraker"}')
                 archive.writestr("Metadata/model_settings.config",
                                  '<config><object id="1"/><plate>'
                                  '<metadata key="plater_id" value="1"/>'
@@ -49,6 +50,7 @@ class CompactOutputTests(unittest.TestCase):
             self.assertEqual(report["plates"], [{"id": "1", "objects": 1}])
             self.assertEqual(report["objectCount"], 1)
             self.assertEqual(report["settings"]["enable_support"], "1")
+            self.assertEqual(report["settings"]["host_type"], "moonraker")
 
 
 if __name__ == "__main__":

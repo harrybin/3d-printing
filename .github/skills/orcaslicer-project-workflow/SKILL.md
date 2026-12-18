@@ -33,6 +33,16 @@ named machine, process and filament preset. Stop with a clear message when
 - Do not configure a printer, upload G-code or start a print unless the user
   explicitly requests that separate physical action.
 - Prefer the Anycubic Kobra S1 profile already configured in OrcaSlicer.
+- For the Anycubic Kobra S1 Combo + ACE Pro, use the Moonraker printer agent
+  (`host_type = moonraker`), never the Orca agent. Check `host_type` in
+  `Metadata/project_settings.config` in each exported print 3MF (the
+  `compact_output.py project` summary reports it). This is only the exported
+  profile snapshot: separately verify the selected local profile's saved
+  connection in OrcaSlicer and its connection test/status. Keep the private
+  connection endpoint out of repository files and do not change it without
+  authorization. A reachable Moonraker connection does not establish ACE Pro
+  sync; report ACE sync as verified only after observing a successful live sync
+  and its slot data.
 - Pin the actual bed type; never accept OrcaSlicer's implicit Cool Plate
   default.
 - Validate geometry before slicing; slicer success does not prove a watertight

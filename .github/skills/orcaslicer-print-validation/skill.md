@@ -66,6 +66,11 @@ setup guidance in `docs/mcp-setup.md`.
 
 - exact final STL or 3MF path
 - Anycubic Kobra S1 printer profile and nozzle diameter
+- for Kobra S1 Combo + ACE Pro OrcaSlicer projects, Moonraker printer agent
+  (`host_type = moonraker`), verified in the exported 3MF settings
+- selected local printer profile's saved Moonraker connection, checked using
+  OrcaSlicer's connection test/status; do not expose or copy its private
+  endpoint into repository artifacts
 - process/layer-height profile (`layer_height <= 0.16 mm`, default `0.16 mm`; `seam_position = random`; `ironing_type = top`)
 - filament profile per material/color
 - intended plate and part arrangement
@@ -108,6 +113,9 @@ document with:
 - OrcaSlicer version
 - source file hash or unambiguous path and modification time
 - printer, nozzle, process, and filament profile names
+- printer agent (`Moonraker` for this Kobra/ACE workflow), connection-test
+  result, and ACE Pro sync status; mark sync `not verified` unless an actual
+  live sync succeeds and its slot data is observed
 - plate number and included objects
 - orientation and arrangement
 - layer height and layer count
