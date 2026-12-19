@@ -55,6 +55,24 @@ When generating new printable geometry, apply these defaults unless user overrid
   strength with less purge waste. Use in-place ACE Pro color changes only when
   separation is impractical or explicitly preferred.
 
+## OrcaSlicer printer agent and connection
+
+- For the Anycubic Kobra S1 Combo + ACE Pro in OrcaSlicer, use the **Moonraker**
+  printer agent (`host_type = moonraker`), not the Orca agent.
+- `host_type` is a printer-profile setting and may be serialized into
+  `Metadata/project_settings.config` in an exported 3MF. Check that exported
+  value when validating the project. It is only evidence of the project snapshot:
+  it does not prove which local printer profile is selected, that its saved
+  connection is reachable, or that ACE filament data synchronized.
+- Check the currently selected local printer profile's **Printer > Connection**
+  entry and use OrcaSlicer's connection test/status to verify the saved
+  Moonraker connection. The endpoint is local printer-profile configuration;
+  do not copy it into repository files or change it without the user's request.
+- Claim ACE Pro synchronization only after an actual live sync succeeds and
+  the returned slot data is observed. A Moonraker profile value or successful
+  connection test alone is not proof of ACE sync; otherwise report sync as
+  **not verified**.
+
 ## Required validation before finalizing output
 
 - If any validation check fails, halt finalization, report the specific failing check(s) with the affected geometry location if determinable, and ask the user how to proceed before outputting the model.
