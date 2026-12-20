@@ -36,6 +36,39 @@ When generating new printable geometry, apply these defaults unless user overrid
 
 - If the user specifies a non-0.4 mm nozzle, scale wall baselines to **2x** and **3x** the selected nozzle diameter, and flag that clearance and text stroke values may need manual review.
 
+### Provisional 0.2 mm hardened-steel nozzle starting point
+
+Only for fine photo-sphere tests using the Kobra S1, a 0.2 mm hardened-steel
+nozzle, and white Anycubic PLA+: the following are **unconfirmed starting
+assumptions**, except for the limited flow-test observation noted below; they
+are not fully validated settings, measured limits, or guarantees. They do not
+replace the general 0.4 mm defaults.
+
+- Layer height: **0.08 mm**; first layer height: **0.12 mm**.
+- Outer wall line width: **0.20-0.22 mm**; inner wall and first layer line
+  widths: **0.24 mm**.
+- Outer wall speed: **25-35 mm/s**; inner wall speed: **35-45 mm/s**.
+- Flow ratio **0.98** was the original starting value and one of the tested
+  fields, not a universally calibrated value. On the tested white Anycubic
+  PLA+ spool and this Kobra S1/0.2 mm hardened-steel setup, the user printed
+  flow-ratio fields **0.931**, **0.980**, and **1.029**. They reported no
+  visible difference, but the **1.029** field (two notches) felt smoothest.
+  Treat **1.029** as a provisional favorite for that spool and setup only: it
+  is at the upper edge of the tested range, not a demonstrated optimum.
+- Maximum volumetric speed (MVS) starting limit: **2 mm³/s**, an unmeasured
+  conservative limit; wall generator: **Arachne**. Pressure advance has not
+  been calibrated. The flow comparison does not fully calibrate the nozzle.
+- Use the filament temperature already proven for the actual setup. Check bed
+  type and temperature against the profile and physical plate actually used;
+  do not present another profile's values as calibrated for this setup.
+- Set support Z contact distances to one layer, **0.08 mm**, when using this
+  layer height. Retain the existing seam, ironing, support, and Moonraker rules.
+- Inspect the sliced G-code's actual extrusion paths and special commands,
+  including priming and purge moves, against the MVS starting limit; a slicer
+  setting alone does not establish that every extrusion obeys it. Account for
+  extrusion modes, resets, and retractions when evaluating the moves. Physical
+  test prints and calibration are still required.
+
 ## ACE Pro (4-color) modeling guidance
 
 - Prefer **separate solids per color region** where model intent allows.
@@ -72,6 +105,32 @@ When generating new printable geometry, apply these defaults unless user overrid
   the returned slot data is observed. A Moonraker profile value or successful
   connection test alone is not proof of ACE sync; otherwise report sync as
   **not verified**.
+
+### Post-import connection and plate check
+
+Perform this check after opening or importing the final project in OrcaSlicer,
+and repeat it after a printer or other relevant profile change:
+
+1. Select the intended local Kobra S1 printer profile and confirm that the
+   active printer agent shown in the GUI is **Moonraker**. Associate the
+   intended existing local device connection with that selected profile and
+   check the connection test/status in the GUI. A 3MF import does not by itself
+   establish which local device is selected or reachable. Do not invent,
+   replace, or change a private endpoint or credentials without authorization,
+   and never put them in the skill, Git, or public artifacts.
+2. Select the bed type matching the plate physically installed at that time,
+   not merely the usual preference or a value from the 3MF. Check the effective
+   global bed selection and every relevant plate-specific override in the GUI,
+   including the applicable bed temperature from the selected filament
+   profile. Confirm the effective value for each print plate after import and
+   again after a profile change; fix mismatches before slicing.
+3. Record the printer agent, connection test result, physical and effective
+   bed types, applicable override status, and verification method without
+   recording private connection details. Saved project metadata alone is not
+   proof of the active GUI selection or connection. If these cannot be checked
+   through the permitted CLI/MCP workflow, have the user check the GUI; mark
+   any unobserved result **not verified** rather than assuming it. A connection
+   test is not an ACE sync test.
 
 ## Required validation before finalizing output
 
