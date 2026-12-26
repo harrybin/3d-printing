@@ -26,6 +26,35 @@ class CatalogTests(unittest.TestCase):
         (root / "catalog.json").write_text(json.dumps(manifest))
         return manifest
 
+    def test_print_audit_command_returns_structured_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            mesh_path = Path(directory) / "cube.stl"
+            import trimesh
+            cube = trimesh.creation.box((10.0, 10.0, 10.0))
+            cube.apply_translation((0.0, 0.0, 5.0))
+            cube.export(mesh_path)
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                result = main(["audit", str(mesh_path), "--json"])
+            report = json.loads(output.getvalue())
+            self.assertEqual(result, 0)
+            self.assertEqual(report["status"], "pass")
+
+    def test_assembly_audit_command_reports_pairwise_collisions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            import trimesh
+            paths = [Path(directory) / name for name in ("base.stl", "insert.stl")]
+            first = trimesh.creation.box((10.0, 10.0, 10.0))
+            second = trimesh.creation.box((10.0, 10.0, 10.0))
+            second.apply_translation((5.0, 0.0, 0.0))
+            first.export(paths[0])
+            second.export(paths[1])
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                result = main(["audit-assembly", *(str(path) for path in paths), "--json"])
+            report = json.loads(output.getvalue())
+            self.assertEqual(result, 1)
+            self.assertEqual(report["status"], "review")
+            self.assertGreater(report["pairs"][0]["overlap_mm3"], 0.0)
+
     def test_external_catalog_and_missing_catalog(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -84,6 +113,7 @@ class CatalogTests(unittest.TestCase):
             bootstrap(root)
             self.assertTrue((root / ".github" / "skills" / "README.md").is_file())
             self.assertTrue((root / "scripts" / "mesh_tool.py").is_file())
+            self.assertTrue((root / "scripts" / "print_audit.py").is_file())
             self.assertFalse((root / "scripts" / "ghouls_grip.py").exists())
             self.assertEqual((root / "models" / "part.stl").read_bytes(), b"unchanged mesh fixture")
             bootstrap(root)

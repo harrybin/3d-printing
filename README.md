@@ -50,7 +50,18 @@ locally edited files. Model generators, docs and assets remain catalog-owned.
 catalog-owned script with the catalog as its working directory, sets
 `CATALOG_ROOT`, and propagates its exit code. `printforge tool <module>
 [arguments]` runs an installed engine tool without materializing it.
-`printforge --help` lists the supported commands.
+`printforge --help` lists the supported commands. Two geometry audits are available:
+
+```powershell
+printforge audit models\part.stl --json
+printforge audit-assembly models\base.stl models\insert.stl --samples 13 --json
+```
+
+`audit` checks closure, bed fit, bed contact, stability and unsupported surface
+area. `audit-assembly` reports pairwise overlap volume, an approximate surface
+clearance and a cardinal extraction direction that avoids pairwise collision.
+These are geometry checks, not slicer certification: a successful OrcaSlicer
+slice is still required for print-time, support and print-readiness claims.
 
 ## Engine boundaries
 

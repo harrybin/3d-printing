@@ -16,6 +16,70 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import mesh_tool  # noqa: E402
 
 
+class PrintAuditTests(unittest.TestCase):
+    def test_cube_on_bed_reports_stable_without_unsupported_area(self) -> None:
+        cube = trimesh.creation.box((10.0, 10.0, 10.0))
+        cube.apply_translation((0.0, 0.0, 5.0))
+
+        from print_audit import audit_mesh
+        report = audit_mesh(cube)
+
+        self.assertEqual(report["status"], "pass")
+        self.assertTrue(report["checks"]["closed"])
+        self.assertTrue(report["checks"]["bed_contact"])
+        self.assertTrue(report["checks"]["stable"])
+        self.assertEqual(report["unsupported_area_mm2"], 0.0)
+
+    def test_floating_mesh_requires_review(self) -> None:
+        cube = trimesh.creation.box((10.0, 10.0, 10.0))
+        cube.apply_translation((0.0, 0.0, 15.0))
+
+        from print_audit import audit_mesh
+        report = audit_mesh(cube)
+
+        self.assertEqual(report["status"], "review")
+        self.assertFalse(report["checks"]["bed_contact"])
+        self.assertFalse(report["checks"]["stable"])
+        self.assertFalse(report["checks"]["supported"])
+
+
+class AssemblyAuditTests(unittest.TestCase):
+    def test_overlapping_parts_are_rejected(self) -> None:
+        first = trimesh.creation.box((10.0, 10.0, 10.0))
+        second = trimesh.creation.box((10.0, 10.0, 10.0))
+        second.apply_translation((5.0, 0.0, 0.0))
+
+        from print_audit import audit_assembly
+        report = audit_assembly([("base", first), ("insert", second)])
+
+        self.assertEqual(report["status"], "review")
+        pair = report["pairs"][0]
+        self.assertGreater(pair["overlap_mm3"], 0.0)
+        self.assertFalse(pair["collision_free"])
+
+    def test_separated_parts_report_clearance_and_extraction_direction(self) -> None:
+        first = trimesh.creation.box((10.0, 10.0, 10.0))
+        second = trimesh.creation.box((10.0, 10.0, 10.0))
+        second.apply_translation((10.3, 0.0, 0.0))
+
+        from print_audit import audit_assembly
+        report = audit_assembly([("base", first), ("insert", second)], samples=7)
+
+        self.assertEqual(report["status"], "pass")
+        pair = report["pairs"][0]
+        self.assertAlmostEqual(pair["clearance_mm"], 0.3, places=3)
+        self.assertTrue(pair["collision_free"])
+        self.assertEqual(pair["extraction_direction"], "+x")
+
+
+class MeshToolAuditCommandTests(unittest.TestCase):
+    def test_audit_subcommand_exposes_the_generic_report(self) -> None:
+        args = mesh_tool.build_parser().parse_args(["audit", "part.stl", "--json"])
+        self.assertEqual(args.file, "part.stl")
+        self.assertTrue(args.json)
+        self.assertIs(args.func, mesh_tool.cmd_audit)
+
+
 class OverhangTests(unittest.TestCase):
     def test_upright_cube_does_not_count_vertical_walls_as_unsupported(self) -> None:
         cube = trimesh.creation.box((10.0, 10.0, 10.0))

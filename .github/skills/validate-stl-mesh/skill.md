@@ -18,7 +18,9 @@ If the provided input cannot be parsed or validated (e.g., binary data is not ac
 run does not need a throwaway script:
 
 ```powershell
-python scripts\mesh_tool.py validate models\part.stl     # exits 1 when not print ready
+python scripts\mesh_tool.py validate models\part.stl     # exits 1 when topology/placement fail
+python scripts\mesh_tool.py audit    models\part.stl --json
+python -m printforge audit-assembly models\base.stl models\insert.stl --json
 python scripts\mesh_tool.py info     models\part.stl --json
 python scripts\mesh_tool.py repair   models\part.stl -o models\part.stl
 python scripts\mesh_tool.py probe    models\part.stl --min="-1,-1,0" --max="1,1,2"
@@ -27,8 +29,11 @@ python scripts\mesh_tool.py compare  models\part.stl D:\harrybin\3d-printing\mod
 ```
 
 `repair` applies exactly the recipe below, `probe` the volume probe, `slices` the
-cross-section sweep and `compare` the stale-worktree check. Fall back to an ad-hoc
-script only for checks the CLI does not cover.
+cross-section sweep and `compare` the stale-worktree check. `audit` adds bed
+contact, stability and unsupported-area checks. `audit-assembly` adds pairwise
+overlap, approximate clearance and cardinal extraction-path checks for assembled
+parts. These audits are geometry evidence, not slicer certification. Fall back to
+an ad-hoc script only for checks the CLI does not cover.
 
 ## Geometry integrity checks
 

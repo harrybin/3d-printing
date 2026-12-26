@@ -385,6 +385,22 @@ def cmd_convert(args) -> None:
     export_mesh(load_mesh(args.input), args.output)
 
 
+def cmd_audit(args) -> None:
+    """Report FDM bed contact, stability and unsupported area."""
+    from print_audit import audit_path
+    report = audit_path(args.file)
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(f"{report['status'].upper()} {args.file}")
+        for name, passed in report["checks"].items():
+            print(f"  {name:<14} {'PASS' if passed else 'REVIEW'}")
+        print(f"  unsupported   {report['unsupported_area_mm2']:.3f} mm^2")
+        print(f"  bed contact   {report['bed_contact_area_mm2']:.3f} mm^2")
+    if report["status"] != "pass":
+        raise SystemExit(1)
+
+
 def cmd_compare(args) -> None:
     """Compare the same model across checkouts before trusting a bug report."""
     for path in args.files:
@@ -483,6 +499,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("input")
     s.add_argument("output")
     s.set_defaults(func=cmd_convert)
+
+    s = sub.add_parser("audit", help="generic FDM printability audit")
+    s.add_argument("file")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(func=cmd_audit)
 
     s = sub.add_parser("compare", help="compare the same model across checkouts/worktrees")
     s.add_argument("files", nargs="+")
