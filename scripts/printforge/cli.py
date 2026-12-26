@@ -19,7 +19,7 @@ TOOLS = (
     "compact_output", "fdm_joints", "genai_catalog", "genai_comfy_run",
     "genai_hw_probe", "genai_local_setup", "genai_mesh_postprocess",
     "make_contact_sheet", "mesh_kit", "mesh_tool", "render_3mf_previews",
-    "render_gcode_preview", "sdf_blend", "sdf_bones",
+    "render_gcode_preview", "sdf_blend", "sdf_bones", "print_audit",
 )
 ENGINE_DOCS = ("mcp-setup.md", "local-3d-genai-setup.md", "orcaslicer-mcp-recherche.md")
 
@@ -132,6 +132,13 @@ def main(argv: list[str] | None = None) -> int:
         if name == "verify-catalog":
             command.add_argument("--migration", action="store_true",
                                  help="Also verify the immutable migration baseline")
+    audit = commands.add_parser("audit", help="Audit one mesh for FDM print readiness")
+    audit.add_argument("file")
+    audit.add_argument("--json", action="store_true", dest="as_json")
+    assembly = commands.add_parser("audit-assembly", help="Audit collisions and extraction paths")
+    assembly.add_argument("files", nargs="+")
+    assembly.add_argument("--samples", type=int, default=13)
+    assembly.add_argument("--json", action="store_true", dest="as_json")
     tool = commands.add_parser("tool", help="Run a reusable engine tool")
     tool.add_argument("name", choices=TOOLS)
     tool.add_argument("arguments", nargs=argparse.REMAINDER)
@@ -145,6 +152,32 @@ def main(argv: list[str] | None = None) -> int:
             return bootstrap(catalog_root(args.catalog))
         if args.command == "verify-catalog":
             return verify_catalog(catalog_root(args.catalog), args.migration)
+        if args.command == "audit":
+            from print_audit import audit_path
+            report = audit_path(args.file)
+            if args.as_json:
+                print(json.dumps(report, indent=2))
+            else:
+                print(f"{report['status'].upper()} {args.file}")
+                for name, passed in report["checks"].items():
+                    print(f"  {name:<14} {'PASS' if passed else 'REVIEW'}")
+                print(f"  unsupported   {report['unsupported_area_mm2']:.3f} mm^2")
+                print(f"  bed contact   {report['bed_contact_area_mm2']:.3f} mm^2")
+            return 0 if report["status"] == "pass" else 1
+        if args.command == "audit-assembly":
+            from print_audit import audit_assembly_paths
+            report = audit_assembly_paths(args.files, args.samples)
+            if args.as_json:
+                print(json.dumps(report, indent=2))
+            else:
+                print(f"{report['status'].upper()} assembly ({len(args.files)} parts)")
+                for pair in report["pairs"]:
+                    state = "PASS" if pair["collision_free"] else "REVIEW"
+                    print(f"  {pair['parts'][0]} / {pair['parts'][1]}: {state}; "
+                          f"overlap {pair['overlap_mm3']:.3f} mm^3; "
+                          f"clearance {pair['clearance_mm']:.3f} mm; "
+                          f"extract {pair['extraction_direction'] or 'none'}")
+            return 0 if report["status"] == "pass" else 1
         if args.command == "tool":
             return subprocess.call([sys.executable, "-m", args.name, *args.arguments])
         root = catalog_root(args.catalog)
