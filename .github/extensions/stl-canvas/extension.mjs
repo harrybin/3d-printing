@@ -629,7 +629,7 @@ async function startServer(modelPath) {
             await handleOrcaOpenRequest(req, res, {
                 defaultModelPath: modelPath,
                 expectedNonce: openInOrcaNonce,
-                validate: (requestedPath) => validateOrcaModelPath(requestedPath, catalogRoot),
+                validate: (requestedPath) => validateOrcaModelPath(requestedPath, catalogRoot, { trustedModelPath: modelPath }),
                 launch: launchDefault3mfApp,
             });
             return;

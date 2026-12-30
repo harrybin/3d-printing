@@ -10,6 +10,7 @@ import {
   createModelRegistry,
   handleOrcaOpenRequest,
 } from '../../.github/extensions/stl-canvas/canvas-server-helpers.mjs'
+import { validateOrcaModelPath } from '../../.github/extensions/stl-canvas/orca-launcher.mjs'
 
 test('model registry serves the explicitly selected external file and catalog files', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'canvas-registry-'))
@@ -163,4 +164,40 @@ test('Orca endpoint rejects a nonce mismatch before validation or launch', async
     ok: false,
     error: 'Forbidden',
   })
+})
+
+test('Orca endpoint launches the selected external 3MF but rejects other external paths', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'canvas-orca-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const catalog = join(root, 'catalog')
+  mkdirSync(catalog)
+  const selected = join(root, 'selected.3mf')
+  const other = join(root, 'other.3mf')
+  const catalogModel = join(catalog, 'catalog.3mf')
+  for (const file of [selected, other, catalogModel]) writeFileSync(file, 'model')
+  const launched = []
+  const server = createServer((req, res) => handleOrcaOpenRequest(req, res, {
+    defaultModelPath: selected,
+    expectedNonce: 'server-nonce',
+    validate: (modelPath) => validateOrcaModelPath(modelPath, catalog, { trustedModelPath: selected }),
+    launch: async (modelPath) => {
+      launched.push(modelPath)
+      return 'opener'
+    },
+  }))
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise((resolve) => server.close(resolve)))
+  const { port } = server.address()
+
+  for (const [modelPath, status] of [[selected, 200], [catalogModel, 200], [other, 500]]) {
+    const response = await fetch(`http://127.0.0.1:${port}/api/open-in-orca`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ modelPath, nonce: 'server-nonce' }),
+    })
+    assert.equal(response.status, status)
+    if (status === 200) assert.equal((await response.json()).file, modelPath)
+    else assert.match((await response.json()).error, /outside the current workspace/)
+  }
+  assert.deepEqual(launched, [selected, catalogModel])
 })

@@ -45,6 +45,27 @@ test('rejects existing 3MF paths outside the current workspace', () => {
   )
 })
 
+test('allows only the trusted external selection, while retaining file checks', () => {
+  const workspaceRoot = String.raw`D:\repo`
+  const trustedModelPath = String.raw`D:\outside\selected.3mf`
+  const dependencies = { trustedModelPath, exists: () => true, canonicalize: (value) => value }
+  assert.equal(validateOrcaModelPath(trustedModelPath, workspaceRoot, dependencies), trustedModelPath)
+  assert.throws(
+    () => validateOrcaModelPath(String.raw`D:\outside\other.3mf`, workspaceRoot, dependencies),
+    /outside the current workspace/,
+  )
+  assert.throws(
+    () => validateOrcaModelPath(trustedModelPath, workspaceRoot, { ...dependencies, exists: () => false }),
+    /Model file not found/,
+  )
+  assert.throws(
+    () => validateOrcaModelPath(String.raw`D:\outside\selected.stl`, workspaceRoot, {
+      ...dependencies, trustedModelPath: String.raw`D:\outside\selected.stl`,
+    }),
+    /Only 3MF projects/,
+  )
+})
+
 test('preserves the exact canonical path for a 3MF inside the workspace', () => {
   const modelPath = String.raw`D:\repo\models\Ghoul's Grip\black plate.3mf`
   assert.equal(

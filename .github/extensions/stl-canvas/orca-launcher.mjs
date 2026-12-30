@@ -17,6 +17,7 @@ export function defaultOpenCommand(modelPath, {
 export function validateOrcaModelPath(modelPath, workspaceRoot, {
     exists = existsSync,
     canonicalize = realpathSync,
+    trustedModelPath,
     path = (String(modelPath || "").includes("\\") || String(workspaceRoot || "").includes("\\") || /^[a-zA-Z]:/.test(String(modelPath || ""))) ? win32 : (process.platform === "win32" ? win32 : posix),
 } = {}) {
     const resolved = path.resolve(String(modelPath || ""));
@@ -25,6 +26,9 @@ export function validateOrcaModelPath(modelPath, workspaceRoot, {
     }
     if (!exists(resolved)) throw new Error(`Model file not found: ${resolved}`);
     const canonicalModelPath = canonicalize(resolved);
+    if (trustedModelPath && path.relative(path.resolve(trustedModelPath), resolved) === "") {
+        return canonicalModelPath;
+    }
     const canonicalWorkspaceRoot = canonicalize(path.resolve(workspaceRoot));
     const relativePath = path.relative(canonicalWorkspaceRoot, canonicalModelPath);
     if (relativePath.startsWith("..") || path.isAbsolute(relativePath)) {
