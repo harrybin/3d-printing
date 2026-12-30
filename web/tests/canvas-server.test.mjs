@@ -4,12 +4,111 @@ import { createServer } from 'node:http'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { spawnSync } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
 
 import {
   createModelApiPayload,
   createModelRegistry,
   handleOrcaOpenRequest,
 } from '../../.github/extensions/stl-canvas/canvas-server-helpers.mjs'
+
+function storedZip(entries) {
+  const local = []
+  const central = []
+  let offset = 0
+  for (const [name, content] of Object.entries(entries)) {
+    const filename = Buffer.from(name)
+    const data = Buffer.from(content)
+    const header = Buffer.alloc(30)
+    header.writeUInt32LE(0x04034b50, 0)
+    header.writeUInt32LE(data.length, 18)
+    header.writeUInt32LE(data.length, 22)
+    header.writeUInt16LE(filename.length, 26)
+    const directory = Buffer.alloc(46)
+    directory.writeUInt32LE(0x02014b50, 0)
+    directory.writeUInt32LE(data.length, 20)
+    directory.writeUInt32LE(data.length, 24)
+    directory.writeUInt16LE(filename.length, 28)
+    directory.writeUInt32LE(offset, 42)
+    local.push(header, filename, data)
+    central.push(directory, filename)
+    offset += header.length + filename.length + data.length
+  }
+  const centralData = Buffer.concat(central)
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50, 0)
+  end.writeUInt16LE(Object.keys(entries).length, 8)
+  end.writeUInt16LE(Object.keys(entries).length, 10)
+  end.writeUInt32LE(centralData.length, 12)
+  end.writeUInt32LE(offset, 16)
+  return Buffer.concat([...local, centralData, end])
+}
+
+test('extension read_stats and model API decode 3MF metadata through the actual archive path', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'canvas-metadata-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, 'models'))
+  const model = join(root, 'fixture.3mf')
+  const geometry = (size) => `<model><resources><object id="1"><mesh><vertices>
+    <vertex x="0" y="0" z="0"/><vertex x="${size}" y="0" z="0"/><vertex x="0" y="1" z="0"/>
+    </vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources><build></build></model>`
+  writeFileSync(model, storedZip({
+    '3D/3dmodel.model': geometry(1),
+    'Metadata/ghouls_grip_print_metadata.xml': `<config><metadata name="plateDetails" value="[{&quot;name&quot;:&quot;Plate 1&quot;,&quot;filamentUsageGrams&quot;:&quot;12.5&quot;,&quot;status&quot;:&quot;not-verified&quot;}]"/></config>`,
+  }))
+  const replacement = storedZip({
+    '3D/3dmodel.model': geometry(3),
+    'Metadata/ghouls_grip_print_metadata.xml': `<config><metadata name="plateDetails" value="[{&quot;filamentUsageGrams&quot;:&quot;7.5&quot;}]"/></config>`,
+  }).toString('base64')
+  const nativeModel = join(root, 'native.3mf')
+  writeFileSync(nativeModel, storedZip({
+    '3D/3dmodel.model': '<model><resources></resources><build></build></model>',
+    'Metadata/model_settings.config': '<config><plate><metadata key="plater_id" value="1"/></plate></config>',
+    'Metadata/slice_info.config': `<config><plate><metadata key="index" value="1"/>
+      <metadata key="prediction" value="120"/><metadata key="weight" value="3"/>
+      <filament used_m="1" used_g="3"/><warning msg="support error"/></plate></config>`,
+  }))
+  const mockSdk = `export const createCanvas = (config) => config;
+    export const joinSession = async ({ canvases }) => { globalThis.testCanvas = canvases[0] };
+    export class CanvasError extends Error {}`
+  const loader = join(root, 'loader.mjs')
+  writeFileSync(loader, `export async function resolve(specifier, context, next) {
+    if (specifier === '@github/copilot-sdk/extension') return { url: ${JSON.stringify(`data:text/javascript,${encodeURIComponent(mockSdk)}`)}, shortCircuit: true };
+    return next(specifier, context);
+  }`)
+  const script = join(root, 'check.mjs')
+  const extension = new URL('../../.github/extensions/stl-canvas/extension.mjs', import.meta.url).href
+  writeFileSync(script, `import assert from 'node:assert/strict';
+    import { writeFileSync } from 'node:fs';
+    await import(${JSON.stringify(extension)});
+    const canvas = globalThis.testCanvas;
+    const stats = await canvas.actions.find((action) => action.name === 'read_stats').handler({ input: { stlPath: ${JSON.stringify(model)} } });
+    assert.equal(JSON.parse(stats.projectMetadata.plateDetails)[0].filamentUsageGrams, '12.5');
+    const native = await canvas.actions.find((action) => action.name === 'read_stats').handler({ input: { stlPath: ${JSON.stringify(nativeModel)} } });
+    assert.equal(native.projectMetadata.filamentUsageGrams, 3);
+    assert.equal(native.projectMetadata.status, 'not-verified');
+    const opened = await canvas.open({ input: { stlPath: ${JSON.stringify(model)} }, instanceId: 'test' });
+    try {
+      const response = await fetch(new URL('/api/model?file=fixture.3mf', opened.url));
+      assert.equal(response.status, 200);
+      const payload = await response.json();
+      assert.equal(JSON.parse(payload.projectMetadata.plateDetails)[0].filamentUsageGrams, '12.5');
+      assert.equal(payload.stats.bounds.size.x, 1);
+      writeFileSync(${JSON.stringify(model)}, Buffer.from(${JSON.stringify(replacement)}, 'base64'));
+      const updatedResponse = await fetch(new URL('/api/model?file=fixture.3mf', opened.url));
+      const updated = await updatedResponse.json();
+      assert.equal(updated.stats.bounds.size.x, 3);
+      assert.equal(JSON.parse(updated.projectMetadata.plateDetails)[0].filamentUsageGrams, '7.5');
+      assert.notEqual(updated.mtime, payload.mtime);
+    } finally { await canvas.onClose({ instanceId: 'test' }) }`)
+  const result = spawnSync(process.execPath, ['--experimental-loader', pathToFileURL(loader).href, script], {
+    encoding: 'utf8',
+    env: { ...process.env, CATALOG_ROOT: root },
+    timeout: 30000,
+  })
+  assert.equal(result.status, 0, `${result.error || ''}\n${result.stderr}\n${result.stdout}`)
+})
 
 test('model registry serves the explicitly selected external file and catalog files', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'canvas-registry-'))

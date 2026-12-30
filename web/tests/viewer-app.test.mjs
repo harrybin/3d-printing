@@ -6,6 +6,7 @@ import {
   createOrcaLaunchRequest,
   create3mfOpenUrl,
   formatPrintMetadataSummary,
+  parsePrintProjectMetadata,
   plateSupportImagePath,
   projectPreviewImagePath,
   renderPlateSupportPreviewActions,
@@ -18,6 +19,100 @@ import {
   calculateTouchPan,
   calculateTouchRotation,
 } from '../../.github/extensions/stl-canvas/viewer-app.mjs'
+
+test('decodes XML attribute entities exactly once for project and plate metadata', () => {
+  const xml = `<config>
+    <metadata value='[{&quot;name&quot;:&quot;A &amp;amp; B &#x1F600;&quot;,&quot;filamentUsageGrams&quot;:&quot;12.5&quot;,&quot;status&quot;:&quot;not-verified&quot;}]' name="plateDetails"/>
+    <metadata name="materialType" value="PLA &amp; PETG"/>
+  </config>`
+  const metadata = parsePrintProjectMetadata(xml)
+  assert.equal(metadata.materialType, 'PLA & PETG')
+  assert.equal(JSON.parse(metadata.plateDetails)[0].name, 'A &amp; B 😀')
+  const html = renderPlatePrintDetails(metadata)
+  assert.match(html, /12\.5 g/)
+  assert.match(html, /not-verified/)
+  assert.doesNotMatch(html, /invalid plateDetails/)
+})
+
+test('displays stored Orca slice results as unverified, without inventing support usage', () => {
+  const settings = `<config><plate><metadata key="plater_id" value="1"/></plate>
+    <plate><metadata key="plater_id" value="3"/></plate></config>`
+  const slice = `<config><plate>
+    <metadata key="index" value="1"/><metadata key="prediction" value="3600"/>
+    <metadata key="weight" value="18.46"/>
+    <filament used_m="4.823" used_g="14.21"/><filament used_m="1.432" used_g="4.25"/>
+    <warning msg="53 support errors" level="1"/>
+    </plate><plate>
+    <metadata key="index" value="3"/><metadata key="prediction" value="60"/>
+    <metadata key="weight" value="2"/><filament used_m="0.5" used_g="2"/>
+    </plate></config>`
+  const metadata = parsePrintProjectMetadata(null, slice, settings)
+  assert.equal(metadata.status, 'not-verified')
+  assert.equal(metadata.estimatedPrintTimeSeconds, 3660)
+  assert.equal(metadata.filamentUsageGrams, 20.46)
+  assert.equal(metadata.filamentUsageMillimeters, 6755)
+  assert.equal(formatPrintMetadataSummary(metadata).supportUsage, 'not available')
+  const html = renderPlatePrintDetails(metadata, { file: 'project.3mf' })
+  assert.match(html, /18\.46 g/)
+  assert.match(html, /6255 mm/)
+  assert.match(html, /project-plate-3-supports\.png/)
+  assert.doesNotMatch(html, /<td>verified<\/td>/)
+})
+
+test('does not present partial Orca slices as all-plate totals or zero usage', () => {
+  const settings = `<config><plate><metadata key="plater_id" value="1"/></plate>
+    <plate><metadata key="plater_id" value="2"/></plate></config>`
+  const slice = `<config><plate><metadata key="index" value="1"/>
+    <metadata key="prediction" value="120"/><metadata key="weight" value="3"/>
+    <filament used_m="1" used_g="3"/></plate></config>`
+  const metadata = parsePrintProjectMetadata(null, slice, settings)
+  assert.equal(metadata.filamentUsageGrams, undefined)
+  assert.equal(formatPrintMetadataSummary(metadata).materialUsage, 'not available')
+  assert.match(renderPlatePrintDetails(metadata), /3 g/)
+  assert.equal(formatPrintMetadataSummary({ estimatedPrintTimeSeconds: null }).printTime, 'not available')
+  assert.equal(formatPrintMetadataSummary({ estimatedPrintTimeSeconds: '' }).printTime, 'not available')
+  assert.equal(formatPrintMetadataSummary({ filamentUsageGrams: -1 }).materialUsage, 'not available')
+})
+
+test('header-only slicer metadata does not create print estimates', () => {
+  const metadata = parsePrintProjectMetadata(
+    null,
+    '<config><header><header_item key="X-BBL-Client-Type" value="slicer"/></header></config>',
+    '<config><plate><metadata key="plater_id" value="1"/></plate></config>',
+  )
+  assert.deepEqual(metadata, {})
+  const summary = formatPrintMetadataSummary(metadata)
+  assert.equal(summary.printTime, 'not available')
+  assert.equal(summary.materialUsage, 'not available')
+  assert.equal(summary.status, 'not verified')
+})
+
+test('retains explicit metadata and does not upgrade native slice data to verified', () => {
+  const custom = `<config><metadata name="status" value="verified"/>
+    <metadata name="filamentUsageGrams" value="unknown"/></config>`
+  const slice = `<config><plate><metadata key="index" value="1"/>
+    <metadata key="weight" value="5"/><filament used_g="5" used_m="2"/>
+    </plate></config>`
+  const settings = `<config><plate><metadata key="plater_id" value="1"/></plate></config>`
+  const metadata = parsePrintProjectMetadata(custom, slice, settings)
+  assert.equal(metadata.status, 'not-verified')
+  assert.equal(metadata.filamentUsageGrams, 5)
+  assert.equal(JSON.parse(metadata.plateDetails)[0].status, 'not-verified')
+  assert.equal(parsePrintProjectMetadata(null, null, null).plateDetails, undefined)
+})
+
+test('slicer warnings downgrade conflicting verified status, without masking failures', () => {
+  const custom = `<config><metadata name="status" value="verified"/>
+    <metadata name="plateDetails" value="[{&quot;status&quot;:&quot;verified&quot;}]"/></config>`
+  const settings = `<config><plate><metadata key="plater_id" value="1"/></plate></config>`
+  const slice = `<config><plate><metadata key="index" value="1"/>
+    <warning msg="53 support errors" level="1"/></plate></config>`
+  const metadata = parsePrintProjectMetadata(custom, slice, settings)
+  assert.equal(metadata.status, 'not-verified')
+  assert.equal(JSON.parse(metadata.plateDetails)[0].status, 'not-verified')
+  const failed = parsePrintProjectMetadata(custom.replace('value="verified"', 'value="failed"'), slice, settings)
+  assert.equal(failed.status, 'failed')
+})
 
 test('keeps advanced controls and metadata in collapsible surfaces', () => {
   assert.match(APP_HTML, /<details class="tool-drawer">/)
