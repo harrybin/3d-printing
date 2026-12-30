@@ -1,3 +1,33 @@
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { basename, join } from "node:path";
+
+export function createModelRegistry(catalogRoot, selectedPath) {
+    const modelsDir = join(catalogRoot, "models");
+    const selectedName = basename(selectedPath);
+    const pathFor = (name) => name === selectedName ? selectedPath : join(modelsDir, name);
+    const files = () => {
+        const names = existsSync(modelsDir)
+            ? readdirSync(modelsDir).filter((name) => /\.(stl|3mf)$/i.test(name))
+            : [];
+        if (existsSync(selectedPath) && !names.includes(selectedName)) names.push(selectedName);
+        return names.sort((a, b) => a.localeCompare(b));
+    };
+    const version = (name) => {
+        try {
+            const stat = statSync(pathFor(name));
+            return `${stat.mtimeMs}:${stat.size}`;
+        } catch {
+            return "";
+        }
+    };
+    return {
+        files,
+        pathFor,
+        version,
+        versions: () => Object.fromEntries(files().map((name) => [name, version(name)])),
+    };
+}
+
 export function createModelApiPayload({
     requested,
     resolved,

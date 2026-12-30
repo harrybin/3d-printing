@@ -1,11 +1,45 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 
 import {
   createModelApiPayload,
+  createModelRegistry,
   handleOrcaOpenRequest,
 } from '../../.github/extensions/stl-canvas/canvas-server-helpers.mjs'
+
+test('model registry serves the explicitly selected external file and catalog files', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'canvas-registry-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const catalog = join(root, 'catalog')
+  const models = join(catalog, 'models')
+  const external = join(root, 'external')
+  mkdirSync(models, { recursive: true })
+  mkdirSync(external)
+  const selected = join(external, 'selected.3mf')
+  writeFileSync(selected, 'external')
+  writeFileSync(join(models, 'selected.3mf'), 'catalog')
+  writeFileSync(join(models, 'other.stl'), 'mesh')
+
+  const registry = createModelRegistry(catalog, selected)
+  assert.deepEqual(registry.files(), ['other.stl', 'selected.3mf'])
+  assert.equal(registry.pathFor('selected.3mf'), selected)
+  assert.equal(registry.pathFor('other.stl'), join(models, 'other.stl'))
+  assert.match(registry.versions()['selected.3mf'], /:8$/)
+})
+
+test('model registry lists an external selection when the catalog has no models directory', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'canvas-registry-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const selected = join(root, 'selected.3mf')
+  writeFileSync(selected, 'mesh')
+  const registry = createModelRegistry(join(root, 'catalog'), selected)
+  assert.deepEqual(registry.files(), ['selected.3mf'])
+  assert.equal(registry.pathFor('selected.3mf'), selected)
+})
 
 test('model API payload preserves project print metadata for the canvas', () => {
   const payload = createModelApiPayload({
