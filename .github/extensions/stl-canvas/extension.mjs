@@ -8,7 +8,7 @@ import { inflateRawSync } from "node:zlib";
 import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/extension";
 import { compose3mfTransforms, transform3mfPoint as apply3mfTransform, orcaMaterialAssignments } from "./viewer-app.mjs";
 import { launchDefault3mfApp, validateOrcaModelPath } from "./orca-launcher.mjs";
-import { createModelApiPayload, createModelRegistry, handleOrcaOpenRequest } from "./canvas-server-helpers.mjs";
+import { createModelApiPayload, createModelRegistry, handleOrcaOpenRequest, handleProjectImageRequest } from "./canvas-server-helpers.mjs";
 import { resolveCatalogRoot } from "./catalog-paths.mjs";
 
 const catalogRoot = resolveCatalogRoot();
@@ -582,41 +582,7 @@ async function startServer(modelPath) {
             return;
         }
         if (url.pathname === "/api/project-image") {
-            if (req.method !== "GET" && req.method !== "HEAD") {
-                res.statusCode = 405;
-                res.setHeader("Allow", "GET, HEAD");
-                res.end("Method not allowed");
-                return;
-            }
-            const imagePath = url.searchParams.get("path") || "";
-            const prefix = "docs/images/";
-            const filename = imagePath.startsWith(prefix) ? imagePath.slice(prefix.length) : "";
-            if (!filename || filename.includes("/") || filename.includes("\\") ||
-                /[\u0000-\u001f]/.test(filename) || !/\.png$/i.test(filename)) {
-                res.statusCode = 400;
-                res.setHeader("Content-Type", "text/plain; charset=utf-8");
-                res.end("Invalid project image path");
-                return;
-            }
-            const resolved = resolve(catalogRoot, "docs", "images", filename);
-            let imageSize;
-            try {
-                const stat = statSync(resolved);
-                if (stat.isFile()) imageSize = stat.size;
-            } catch {
-                imageSize = undefined;
-            }
-            if (imageSize === undefined) {
-                res.statusCode = 404;
-                res.setHeader("Content-Type", "text/plain; charset=utf-8");
-                res.end("Project image not found");
-                return;
-            }
-            res.setHeader("Content-Type", "image/png");
-            res.setHeader("Cache-Control", "no-store");
-            res.setHeader("Content-Length", String(imageSize));
-            if (req.method === "HEAD") res.end();
-            else res.end(readFileSync(resolved));
+            handleProjectImageRequest(req, res, url, catalogRoot, modelPath);
             return;
         }
         if (url.pathname === "/api/open-in-orca") {
