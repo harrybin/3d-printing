@@ -8,7 +8,7 @@ import { inflateRawSync } from "node:zlib";
 import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/extension";
 import { compose3mfTransforms, transform3mfPoint as apply3mfTransform, orcaMaterialAssignments } from "./viewer-app.mjs";
 import { launchDefault3mfApp, validateOrcaModelPath } from "./orca-launcher.mjs";
-import { createModelApiPayload, handleOrcaOpenRequest } from "./canvas-server-helpers.mjs";
+import { createModelApiPayload, createModelRegistry, handleOrcaOpenRequest } from "./canvas-server-helpers.mjs";
 import { resolveCatalogRoot } from "./catalog-paths.mjs";
 
 const catalogRoot = resolveCatalogRoot();
@@ -120,12 +120,6 @@ function fileVersion(name) {
     } catch {
         return "";
     }
-}
-
-function listWorkspaceModelVersions() {
-    const out = {};
-    for (const name of listWorkspaceStlFiles()) out[name] = fileVersion(name);
-    return out;
 }
 
 function modelLabelToPath(label) {
@@ -516,6 +510,7 @@ function renderHtml(title, defaultFile, openInOrcaNonce) {
 
 async function startServer(modelPath) {
     const instanceDefaultFile = modelPath.split(/[\\/]/).pop();
+    const registry = createModelRegistry(catalogRoot, modelPath);
     const openInOrcaNonce = randomBytes(32).toString("hex");
     const server = createServer(async (req, res) => {
         const url = new URL(req.url || '/', 'http://127.0.0.1');
@@ -566,13 +561,13 @@ async function startServer(modelPath) {
         if (req.url && req.url.startsWith("/api/models")) {
             res.setHeader("Content-Type", "application/json; charset=utf-8");
             res.setHeader("Cache-Control", "no-store");
-            res.end(JSON.stringify({ files: listWorkspaceStlFiles(), mtimes: listWorkspaceModelVersions() }));
+            res.end(JSON.stringify({ files: registry.files(), mtimes: registry.versions() }));
             return;
         }
         if (url.pathname === "/api/model-file") {
             try {
                 const requested = (url.searchParams.get("file") || instanceDefaultFile).split(/[\\/]/).pop();
-                const resolved = modelLabelToPath(requested);
+                const resolved = registry.pathFor(requested);
                 if (!existsSync(resolved)) throw new Error(`Model file not found: models/${requested}`);
                 const extension = requested.toLowerCase().endsWith(".3mf") ? "model/3mf" : "model/stl";
                 res.setHeader("Content-Type", extension);
@@ -643,7 +638,7 @@ async function startServer(modelPath) {
             try {
                 const url = new URL(req.url, "http://127.0.0.1");
                 const requested = (url.searchParams.get("file") || instanceDefaultFile).split(/[\\/]/).pop();
-                const resolved = modelLabelToPath(requested);
+                const resolved = registry.pathFor(requested);
                 if (!existsSync(resolved)) throw new Error(`Model file not found: models/${requested}`);
                 const raw = readFileSync(resolved);
                 const parsed = parseModelBuffer(resolved, raw);
@@ -655,7 +650,7 @@ async function startServer(modelPath) {
                     resolved,
                     parsed,
                     content,
-                    mtime: fileVersion(requested),
+                    mtime: registry.version(requested),
                 })));
                 return;
             } catch (err) {
@@ -743,9 +738,11 @@ await joinSession({
                 const { requested, modelPath } = resolveRequestedModelPath(ctx.input?.stlPath);
                 if (!existsSync(modelPath)) throw new CanvasError("stl_not_found", `Model file not found: ${requested}`);
                 let entry = servers.get(ctx.instanceId);
-                if (!entry) {
-                    entry = await startServer(modelPath);
+                if (!entry || entry.modelPath !== modelPath) {
+                    const previous = entry;
+                    entry = { ...await startServer(modelPath), modelPath };
                     servers.set(ctx.instanceId, entry);
+                    if (previous) await new Promise((resolve) => previous.server.close(() => resolve()));
                 }
                 return { title: `STL: ${requested}`, url: entry.url };
             },
