@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 
 export function createModelRegistry(catalogRoot, selectedPath) {
     const modelsDir = join(catalogRoot, "models");
@@ -26,6 +26,53 @@ export function createModelRegistry(catalogRoot, selectedPath) {
         version,
         versions: () => Object.fromEntries(files().map((name) => [name, version(name)])),
     };
+}
+
+export function handleProjectImageRequest(req, res, url, catalogRoot, selectedPath) {
+    if (req.method !== "GET" && req.method !== "HEAD") {
+        res.statusCode = 405;
+        res.setHeader("Allow", "GET, HEAD");
+        res.end("Method not allowed");
+        return;
+    }
+    const imagePath = url.searchParams.get("path") || "";
+    const prefix = "docs/images/";
+    const filename = imagePath.startsWith(prefix) ? imagePath.slice(prefix.length) : "";
+    if (!filename || filename.includes("/") || filename.includes("\\") ||
+        /[\u0000-\u001f]/.test(filename) || !/\.png$/i.test(filename)) {
+        res.statusCode = 400;
+        res.setHeader("Content-Type", "text/plain; charset=utf-8");
+        res.end("Invalid project image path");
+        return;
+    }
+    const selectedName = basename(selectedPath);
+    const selectedStem = selectedName.replace(/\.3mf$/i, "");
+    const externalSelection = /\.3mf$/i.test(selectedName) &&
+        resolve(selectedPath) !== resolve(catalogRoot, "models", selectedName);
+    const selectedSidecar = filename === `${selectedStem}-preview.png` ||
+        (filename.startsWith(selectedStem) &&
+            /^-plate-\d+-supports\.png$/.test(filename.slice(selectedStem.length)));
+    const resolved = resolve(catalogRoot, "docs", "images", filename);
+    let imageSize;
+    try {
+        if (!externalSelection || !selectedSidecar) {
+            const stat = statSync(resolved);
+            if (stat.isFile()) imageSize = stat.size;
+        }
+    } catch {
+        imageSize = undefined;
+    }
+    if (imageSize === undefined) {
+        res.statusCode = 404;
+        res.setHeader("Content-Type", "text/plain; charset=utf-8");
+        res.end("Project image not found");
+        return;
+    }
+    res.setHeader("Content-Type", "image/png");
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Content-Length", String(imageSize));
+    if (req.method === "HEAD") res.end();
+    else res.end(readFileSync(resolved));
 }
 
 export function createModelApiPayload({

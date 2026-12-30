@@ -9,6 +9,7 @@ import {
   createModelApiPayload,
   createModelRegistry,
   handleOrcaOpenRequest,
+  handleProjectImageRequest,
 } from '../../.github/extensions/stl-canvas/canvas-server-helpers.mjs'
 
 test('model registry serves the explicitly selected external file and catalog files', (t) => {
@@ -39,6 +40,42 @@ test('model registry lists an external selection when the catalog has no models 
   const registry = createModelRegistry(join(root, 'catalog'), selected)
   assert.deepEqual(registry.files(), ['selected.3mf'])
   assert.equal(registry.pathFor('selected.3mf'), selected)
+})
+
+test('project image requests do not serve catalog sidecars for an external selection', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'canvas-images-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const catalog = join(root, 'catalog')
+  const images = join(catalog, 'docs', 'images')
+  mkdirSync(images, { recursive: true })
+  for (const name of ['selected-preview.png', 'selected-plate-1-supports.png', 'other-preview.png']) {
+    writeFileSync(join(images, name), name)
+  }
+  let selected = join(root, 'external', 'selected.3mf')
+  const server = createServer((req, res) => handleProjectImageRequest(
+    req, res, new URL(req.url, 'http://127.0.0.1'), catalog, selected,
+  ))
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise((resolve) => server.close(resolve)))
+  const { port } = server.address()
+  const imageUrl = (name) => `http://127.0.0.1:${port}/api/project-image?path=${encodeURIComponent(`docs/images/${name}`)}`
+
+  for (const name of ['selected-preview.png', 'selected-plate-1-supports.png']) {
+    for (const method of ['GET', 'HEAD']) {
+      assert.equal((await fetch(imageUrl(name), { method })).status, 404)
+    }
+  }
+  const other = await fetch(imageUrl('other-preview.png'))
+  assert.equal(other.status, 200)
+  assert.equal(await other.text(), 'other-preview.png')
+
+  selected = join(catalog, 'models', 'selected.3mf')
+  for (const name of ['selected-preview.png', 'selected-plate-1-supports.png']) {
+    const response = await fetch(imageUrl(name))
+    assert.equal(response.status, 200)
+    assert.equal(await response.text(), name)
+    assert.equal((await fetch(imageUrl(name), { method: 'HEAD' })).status, 200)
+  }
 })
 
 test('model API payload preserves project print metadata for the canvas', () => {
