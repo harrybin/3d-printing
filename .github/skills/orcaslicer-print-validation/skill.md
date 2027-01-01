@@ -170,6 +170,10 @@ Values that are not backed by a successful slice must be `unknown`, with
 these fields alongside mesh and plate information. Its top summary always shows
 project totals, independent of the selected plate; the bottom collapsible details
 also show the per-plate breakdown. Missing support data is not a zero-support proof.
+The viewer can additionally display OrcaSlicer `Metadata/slice_info.config`
+values as unverified slice estimates. It shows all-plate totals only when every
+plate is represented; slicer warnings or out-of-bed results cannot be displayed
+as verified. These estimates do not replace the verification gate.
 After a successful slice,
 patch the same metadata entry with the exact slicer-reported values and set
 `status=verified`.

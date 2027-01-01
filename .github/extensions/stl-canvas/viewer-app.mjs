@@ -116,6 +116,117 @@ export function create3mfOpenUrl(file, accessibleUrl, baseUrl = globalThis.locat
   }
 }
 
+function xmlAttributes(tag) {
+  const attributes = {}
+  for (const match of tag.matchAll(/([A-Za-z_][\w.:-]*)\s*=\s*(["'])(.*?)\2/gs)) {
+    attributes[match[1]] = match[3].replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (entity, code) => {
+      const named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+      if (code[0] !== '#') return named[code] ?? entity
+      const value = code[1].toLowerCase() === 'x'
+        ? Number.parseInt(code.slice(2), 16) : Number.parseInt(code.slice(1), 10)
+      return value > 0 && value <= 0x10ffff && !(value >= 0xd800 && value <= 0xdfff)
+        ? String.fromCodePoint(value) : entity
+    })
+  }
+  return attributes
+}
+
+function xmlTags(xml, name) {
+  return [...String(xml || '').replace(/<!--[\s\S]*?-->/g, '').matchAll(
+    new RegExp(`<${name}\\b(?:[^>"']|"[^"]*"|'[^']*')*>`, 'g'),
+  )].map((match) => xmlAttributes(match[0]))
+}
+
+function nonnegativeNumber(value) {
+  if ((typeof value !== 'string' && typeof value !== 'number') ||
+      !/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(String(value).trim())) return null
+  const number = Number(value)
+  return Number.isFinite(number) && number >= 0 ? number : null
+}
+
+// Both the local extension and the browser use this path so XML attributes are
+// decoded exactly once, including JSON embedded in metadata attributes.
+export function parsePrintProjectMetadata(customXml, sliceXml, settingsXml) {
+  const metadata = {}
+  for (const entry of xmlTags(customXml, 'metadata')) {
+    if (entry.name) metadata[entry.name] = entry.value ?? ''
+  }
+  if (!sliceXml) return metadata
+
+  const expectedIds = xmlTags(settingsXml, 'metadata')
+    .filter((entry) => entry.key === 'plater_id' && entry.value)
+    .map((entry) => entry.value)
+  const plates = []
+  for (const match of String(sliceXml).replace(/<!--[\s\S]*?-->/g, '').matchAll(/<plate\b[^>]*>([\s\S]*?)<\/plate\s*>/g)) {
+    const values = Object.fromEntries(xmlTags(match[1], 'metadata').map((entry) => [entry.key, entry.value]))
+    if (!values.index) continue
+    const filament = xmlTags(match[1], 'filament')
+    const sum = (attribute, scale = 1) => {
+      const numbers = filament.map((item) => nonnegativeNumber(item[attribute]))
+      return numbers.length && numbers.every((value) => value !== null)
+        ? Number((numbers.reduce((a, b) => a + b, 0) * scale).toFixed(3)) : null
+    }
+    const plate = { name: `Plate ${values.index}`, status: 'not-verified' }
+    const seconds = nonnegativeNumber(values.prediction)
+    const weight = nonnegativeNumber(values.weight) ?? sum('used_g')
+    const length = sum('used_m', 1000)
+    if (seconds !== null) plate.estimatedPrintTimeSeconds = seconds
+    if (weight !== null) plate.filamentUsageGrams = weight
+    if (length !== null) plate.filamentUsageMillimeters = length
+    plates.push({
+      id: values.index,
+      ...plate,
+      hasSliceWarnings: xmlTags(match[1], 'warning').length > 0 || values.outside === 'true',
+    })
+  }
+  if (!plates.length) return metadata
+
+  let usedSliceData = false
+  if (metadata.plateDetails === undefined || metadata.plateDetails === '' || metadata.plateDetails === 'unknown') {
+    metadata.plateDetails = JSON.stringify(plates.map(({ hasSliceWarnings, ...plate }) => plate))
+    usedSliceData = true
+  }
+  const ids = plates.map((plate) => plate.id)
+  const complete = expectedIds.length > 0 && new Set(expectedIds).size === expectedIds.length &&
+    new Set(ids).size === ids.length && expectedIds.length === ids.length &&
+    expectedIds.every((id) => ids.includes(id))
+  if (complete) {
+    for (const key of ['estimatedPrintTimeSeconds', 'filamentUsageGrams', 'filamentUsageMillimeters']) {
+      if (metadata[key] !== undefined && metadata[key] !== '' && metadata[key] !== 'unknown') continue
+      const numbers = plates.map((plate) => nonnegativeNumber(plate[key]))
+      if (numbers.every((value) => value !== null)) {
+        metadata[key] = Number(numbers.reduce((a, b) => a + b, 0).toFixed(3))
+        usedSliceData = true
+      }
+    }
+  }
+  if (plates.some((plate) => plate.hasSliceWarnings)) {
+    if (metadata.status === 'verified') metadata.status = 'not-verified'
+    if (metadata.plateDetails) {
+      try {
+        const details = typeof metadata.plateDetails === 'string'
+          ? JSON.parse(metadata.plateDetails) : metadata.plateDetails
+        if (Array.isArray(details)) {
+          const warningIds = new Set(plates.filter((plate) => plate.hasSliceWarnings).map((plate) => plate.id))
+          const updated = details.map((detail, index) => {
+            if (!detail || typeof detail !== 'object' || Array.isArray(detail)) return detail
+            const id = String(detail.id ?? expectedIds[index] ?? '')
+            return detail.status === 'verified' && (!id || warningIds.has(id))
+              ? { ...detail, status: 'not-verified' } : detail
+          })
+          metadata.plateDetails = typeof metadata.plateDetails === 'string' ? JSON.stringify(updated) : updated
+        }
+      } catch {
+        // Leave malformed metadata for the viewer's existing error notice.
+      }
+    }
+  }
+  if (usedSliceData && (!metadata.status || metadata.status === 'unknown' || metadata.status === 'verified')) {
+    metadata.status = 'not-verified'
+  }
+  return metadata
+}
+
 export function formatPrintMetadataSummary(projectMetadata = {}) {
   const metadataValue = (key, fallback = 'not available') => {
     const value = projectMetadata[key]
@@ -123,11 +234,11 @@ export function formatPrintMetadataSummary(projectMetadata = {}) {
   }
   const metadataWithUnit = (key, unit) => {
     const value = metadataValue(key)
-    return value === 'not available' ? value : `${value} ${unit}`
+    return value === 'not available' || nonnegativeNumber(value) === null ? 'not available' : `${value} ${unit}`
   }
-  const seconds = Number(projectMetadata.estimatedPrintTimeSeconds)
+  const seconds = nonnegativeNumber(projectMetadata.estimatedPrintTimeSeconds)
   let printTime = 'not available'
-  if (Number.isFinite(seconds) && seconds >= 0) {
+  if (seconds !== null) {
     const totalMinutes = Math.round(seconds / 60)
     const hours = Math.floor(totalMinutes / 60)
     const minutes = totalMinutes % 60
@@ -146,7 +257,7 @@ export function formatPrintMetadataSummary(projectMetadata = {}) {
     materialUsage: grams === 'not available' ? grams : `${grams}${material ? ` ${material}` : ''}`,
     supportUsage,
     filamentLength: metadataWithUnit('filamentUsageMillimeters', 'mm'),
-    status: metadataValue('status'),
+    status: metadataValue('status', 'not verified'),
   }
 }
 
@@ -212,7 +323,7 @@ export function renderPlatePrintDetails(projectMetadata = {}, { file = '' } = {}
       Number(rawSupportLength) >= 0
       ? `${Number(rawSupportLength).toFixed(2)} mm` : 'not available'
     const name = typeof plate.name === 'string' && plate.name.trim() ? plate.name : `Plate ${index + 1}`
-    const supportImagePath = plateSupportImagePath(file, index + 1)
+    const supportImagePath = plateSupportImagePath(file, plate.id ?? index + 1)
     const supportPreview = supportImagePath
       ? `<button type="button" class="plate-support-preview" data-project-image="${escapeHtml(supportImagePath)}" data-project-image-caption="${escapeHtml(`${name} support preview`)}" disabled title="Checking screenshot availability">View supports</button>`
       : ''
@@ -961,22 +1072,6 @@ async function read3mfPlateAssignments(buffer) {
   return assignments
 }
 
-async function read3mfProjectMetadata(buffer) {
-  let xml
-  try {
-    xml = new TextDecoder().decode(await readZipEntry(buffer, 'Metadata/ghouls_grip_print_metadata.xml'))
-  } catch {
-    return {}
-  }
-  const doc = parseXmlDocument(xml, 'Metadata/ghouls_grip_print_metadata.xml')
-  const metadata = {}
-  for (const entry of Array.from(doc.getElementsByTagName('metadata'))) {
-    const name = entry.getAttribute('name')
-    if (name) metadata[name] = entry.getAttribute('value') || ''
-  }
-  return metadata
-}
-
 async function parse3mfBuffer(buffer) {
   const documents = new Map()
   const resourceCache = new Map()
@@ -989,7 +1084,6 @@ async function parse3mfBuffer(buffer) {
   const triangleColors = []
   const stats = create3mfStats()
   const plateAssignments = await read3mfPlateAssignments(buffer)
-  const projectMetadata = await read3mfProjectMetadata(buffer)
   const readOptionalEntry = async (path) => {
     try {
       return new TextDecoder().decode(await readZipEntry(buffer, path))
@@ -999,6 +1093,11 @@ async function parse3mfBuffer(buffer) {
     }
   }
   const settingsXml = await readOptionalEntry('Metadata/model_settings.config')
+  const projectMetadata = parsePrintProjectMetadata(
+    await readOptionalEntry('Metadata/ghouls_grip_print_metadata.xml'),
+    await readOptionalEntry('Metadata/slice_info.config'),
+    settingsXml,
+  )
   const projectJson = await readOptionalEntry('Metadata/project_settings.config')
   const orcaAssignments = settingsXml && projectJson
     ? orcaMaterialAssignments(
@@ -1341,11 +1440,11 @@ function renderModelMeta() {
   }
   const metadataWithUnit = (key, unit) => {
     const value = metadataValue(key)
-    return value === 'not available' ? value : `${value} ${unit}`
+    return value === 'not available' || nonnegativeNumber(value) === null ? 'not available' : `${value} ${unit}`
   }
   const plateCount = metadataValue('plateCount', loadedPlates.length ? String(loadedPlates.length) : 'not available')
   const printFields = [
-    ['Status', metadataValue('status')],
+    ['Status', printSummaryValues.status],
     ['Total print time', printSummaryValues.printTime],
     ['Total filament', metadataWithUnit('filamentUsageGrams', 'g')],
     ['Total filament length', metadataWithUnit('filamentUsageMillimeters', 'mm')],
@@ -1366,8 +1465,9 @@ function renderModelMeta() {
     ['Plates', plateCount],
   ]
   const printSummary = document.getElementById('printSummary')
-  printSummary.hidden = !printSummaryValues.visible
-  if (printSummaryValues.visible) {
+  const showPrintSummary = printSummaryValues.visible || stats.format === '3mf'
+  printSummary.hidden = !showPrintSummary
+  if (showPrintSummary) {
     document.getElementById('summaryPrintTime').textContent = printSummaryValues.printTime
     document.getElementById('summaryMaterial').textContent = printSummaryValues.materialUsage
     document.getElementById('summarySupport').textContent = printSummaryValues.supportUsage
@@ -1384,7 +1484,9 @@ function renderModelMeta() {
     '<span><strong>Facets:</strong> ' + stats.facets + '</span>' +
     '<span><strong>Vertices:</strong> ' + stats.vertices + '</span>' +
     (bounds ? '<span><strong>Size (mm):</strong> ' + bounds.size.x.toFixed(1) + ' x ' + bounds.size.y.toFixed(1) + ' x ' + bounds.size.z.toFixed(1) + '</span>' : '') +
-    renderPlatePrintDetails(projectMetadata, { file: loadedModelInfo.path }) +
+    (Object.keys(projectMetadata).length
+      ? renderPlatePrintDetails(projectMetadata, { file: loadedModelInfo.path })
+      : stats.format === '3mf' ? '<p class="plate-data-notice">Print data is not available in this file.</p>' : '') +
     printFields.map(([label, value]) => `<span><strong>${escapeHtml(label)}:</strong> ${escapeHtml(value)}</span>`).join('')
   const plateDetails = meta.querySelector('.plate-print-details')
   if (plateDetails) plateDetails.open = plateDetailsOpen

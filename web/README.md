@@ -71,6 +71,10 @@ versioned. It controls only the viewer page metadata:
 The Pages app provides:
 
 - 3D previews of STL and 3MF files from `models/`
+- Print estimates from embedded project metadata or OrcaSlicer's
+  `Metadata/slice_info.config`. Native slice estimates remain unverified, and
+  totals are omitted when not all plates are represented. Missing support usage
+  is not treated as zero.
 - Directly accessible support preview images for each 3MF plate. Clicking an
   image opens it at full size in the viewer dialog. Sidecars come from
   `docs/images/`; if a screenshot is missing, the corresponding button is

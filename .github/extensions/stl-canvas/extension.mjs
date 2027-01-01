@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { inflateRawSync } from "node:zlib";
 import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/extension";
-import { compose3mfTransforms, transform3mfPoint as apply3mfTransform, orcaMaterialAssignments } from "./viewer-app.mjs";
+import { compose3mfTransforms, transform3mfPoint as apply3mfTransform, orcaMaterialAssignments, parsePrintProjectMetadata } from "./viewer-app.mjs";
 import { launchDefault3mfApp, validateOrcaModelPath } from "./orca-launcher.mjs";
 import { createModelApiPayload, createModelRegistry, handleOrcaOpenRequest } from "./canvas-server-helpers.mjs";
 import { resolveCatalogRoot } from "./catalog-paths.mjs";
@@ -344,28 +344,11 @@ function parse3mfPlateAssignments(buffer) {
     return assignments;
 }
 
-function parse3mfProjectMetadata(buffer) {
-    let xml;
-    try {
-        xml = readZipEntry(buffer, "Metadata/ghouls_grip_print_metadata.xml").toString("utf8");
-    } catch {
-        return {};
-    }
-    const metadata = {};
-    for (const match of xml.matchAll(
-        /<metadata\b[^>]*\bname=(["'])(.*?)\1[^>]*\bvalue=(["'])(.*?)\3[^>]*\/?>/g,
-    )) {
-        metadata[match[2]] = match[4];
-    }
-    return metadata;
-}
-
 function parse3mfBuffer(buffer) {
     const rootXml = readZipEntry(buffer, "3D/3dmodel.model").toString("utf8");
     const triangles = [];
     const triangleColors = [];
     parse3mfDocument(rootXml, null, triangles, triangleColors);
-    const projectMetadata = parse3mfProjectMetadata(buffer);
     const plateAssignments = parse3mfPlateAssignments(buffer);
     const optionalEntry = (path) => {
         try {
@@ -376,6 +359,11 @@ function parse3mfBuffer(buffer) {
         }
     };
     const settingsXml = optionalEntry("Metadata/model_settings.config");
+    const projectMetadata = parsePrintProjectMetadata(
+        optionalEntry("Metadata/ghouls_grip_print_metadata.xml"),
+        optionalEntry("Metadata/slice_info.config"),
+        settingsXml,
+    );
     const projectJson = optionalEntry("Metadata/project_settings.config");
     const node = (localName, tag, children = []) => ({
         localName, children, getAttribute: (name) => xmlAttribute(tag, name),
